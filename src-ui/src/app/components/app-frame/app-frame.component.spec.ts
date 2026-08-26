@@ -144,10 +144,18 @@ describe('AppFrameComponent', () => {
           useValue: {
             firstChild: {
               component: DocumentDetailComponent,
+              snapshot: {
+                data: {
+                  componentName: 'DocumentDetailComponent',
+                },
+              },
             },
             snapshot: {
               firstChild: {
                 component: DocumentDetailComponent,
+                data: {
+                  componentName: 'DocumentDetailComponent',
+                },
                 params: {
                   id: document.id,
                 },
