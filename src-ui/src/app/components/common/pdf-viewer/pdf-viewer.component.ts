@@ -12,14 +12,11 @@ import {
   SimpleChanges,
   ViewChild,
 } from '@angular/core'
-import {
-  AnnotationMode,
-  getDocument,
-  GlobalWorkerOptions,
+import type {
   PDFDocumentLoadingTask,
   PDFDocumentProxy,
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import {
+import type {
   EventBus,
   PDFFindController,
   PDFLinkService,
@@ -32,6 +29,22 @@ import {
   PdfZoomScale,
   PngxPdfDocumentProxy,
 } from './pdf-viewer.types'
+
+type PdfjsLib = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
+type PdfjsViewer = typeof import('pdfjs-dist/web/pdf_viewer.mjs')
+
+// pdfjs is heavy and only needed once a PDF actually renders, so it is
+// imported lazily to keep it off the first-load bundle.
+let pdfjsModules: Promise<[PdfjsLib, PdfjsViewer]> | undefined
+
+function loadPdfjs(): Promise<[PdfjsLib, PdfjsViewer]> {
+  // The viewer module resolves the library from a global that the library
+  // module sets on evaluation, so the imports must be sequenced.
+  pdfjsModules ??= import('pdfjs-dist/legacy/build/pdf.mjs').then(
+    async (lib) => [lib, await import('pdfjs-dist/web/pdf_viewer.mjs')]
+  )
+  return pdfjsModules
+}
 
 @Component({
   selector: 'pngx-pdf-viewer',
@@ -73,14 +86,32 @@ export class PngxPdfViewerComponent
   private hasRenderedPage = false
   private lastFindQuery = ''
   private lastViewerPage?: number
+  private viewInitialized = false
 
-  private readonly eventBus = new EventBus()
-  private readonly linkService = new PDFLinkService({ eventBus: this.eventBus })
-  private readonly findController = new PDFFindController({
-    eventBus: this.eventBus,
-    linkService: this.linkService,
-    updateMatchesCountOnProgress: false,
-  })
+  private pdfjsLib?: PdfjsLib
+  private pdfjsViewer?: PdfjsViewer
+  private eventBus?: EventBus
+  private linkService?: PDFLinkService
+  private findController?: PDFFindController
+
+  private async ensurePdfjs(): Promise<void> {
+    if (this.pdfjsLib && this.pdfjsViewer) {
+      return
+    }
+    const [lib, viewer] = await loadPdfjs()
+    if (this.pdfjsLib && this.pdfjsViewer) {
+      return
+    }
+    this.pdfjsLib = lib
+    this.pdfjsViewer = viewer
+    this.eventBus = new viewer.EventBus()
+    this.linkService = new viewer.PDFLinkService({ eventBus: this.eventBus })
+    this.findController = new viewer.PDFFindController({
+      eventBus: this.eventBus,
+      linkService: this.linkService,
+      updateMatchesCountOnProgress: false,
+    })
+  }
 
   private readonly onPageRendered = () => {
     this.hasRenderedPage = true
@@ -96,10 +127,17 @@ export class PngxPdfViewerComponent
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['src'] || changes['sourceRevision'] || changes['password']) {
-      this.resetViewerState()
-      if (this.src) {
-        this.loadDocument()
-      }
+      void this.ensurePdfjs().then(() => {
+        this.resetViewerState()
+        if (this.src) {
+          this.loadDocument()
+        }
+      })
+      return
+    }
+
+    if (!this.pdfjsLib) {
+      // Initial load is still in flight; state is applied once it resolves.
       return
     }
 
@@ -129,21 +167,24 @@ export class PngxPdfViewerComponent
   }
 
   ngAfterViewInit(): void {
-    this.setupResizeObserver()
-    this.initViewer()
-    if (!this.hasLoaded) {
-      this.loadDocument()
-      return
-    }
-    if (this.pdf) {
-      this.applyViewerState()
-    }
+    void this.ensurePdfjs().then(() => {
+      this.viewInitialized = true
+      this.setupResizeObserver()
+      this.initViewer()
+      if (!this.hasLoaded) {
+        this.loadDocument()
+        return
+      }
+      if (this.pdf) {
+        this.applyViewerState()
+      }
+    })
   }
 
   ngOnDestroy(): void {
-    this.eventBus.off('pagerendered', this.onPageRendered)
-    this.eventBus.off('pagesinit', this.onPagesInit)
-    this.eventBus.off('pagechanging', this.onPageChanging)
+    this.eventBus?.off('pagerendered', this.onPageRendered)
+    this.eventBus?.off('pagesinit', this.onPagesInit)
+    this.eventBus?.off('pagechanging', this.onPageChanging)
     this.resizeObserver?.disconnect()
     this.loadingTask?.destroy()
     this.pdfViewer?.cleanup()
@@ -158,7 +199,7 @@ export class PngxPdfViewerComponent
     this.loadingTask?.destroy()
     this.loadingTask = undefined
     this.pdf = undefined
-    this.linkService.setDocument(null)
+    this.linkService?.setDocument(null)
     if (this.pdfViewer) {
       this.pdfViewer.setDocument(null)
       this.pdfViewer.currentPageNumber = 1
@@ -169,13 +210,20 @@ export class PngxPdfViewerComponent
     if (this.hasLoaded) {
       return
     }
+    if (!this.viewInitialized) {
+      // ngAfterViewInit kicks off the load once the view (and pdfjs) is ready.
+      return
+    }
 
     this.hasLoaded = true
     this.hasRenderedPage = false
     this.lastFindQuery = ''
     this.loadingTask?.destroy()
 
-    GlobalWorkerOptions.workerSrc = new URL(
+    await this.ensurePdfjs()
+    const pdfjs = this.pdfjsLib!
+
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
       'assets/js/pdf.worker.min.mjs',
       this.document.baseURI
     ).toString()
@@ -186,12 +234,12 @@ export class PngxPdfViewerComponent
       wasmUrl: new URL('assets/wasm/', this.document.baseURI).toString(),
       iccUrl: new URL('assets/iccs/', this.document.baseURI).toString(),
     }
-    this.loadingTask = getDocument(initOptions)
+    this.loadingTask = pdfjs.getDocument(initOptions)
     try {
       const pdf = await this.loadingTask.promise
       this.pdf = pdf
-      this.linkService.setDocument(pdf)
-      this.findController.onIsPageVisible = () => true
+      this.linkService!.setDocument(pdf)
+      this.findController!.onIsPageVisible = () => true
       this.pdfViewer?.setDocument(pdf)
       this.applyViewerState()
       this.afterLoadComplete.emit(pdf)
@@ -209,6 +257,9 @@ export class PngxPdfViewerComponent
   }
 
   private initViewer(): void {
+    if (!this.pdfjsLib || !this.pdfjsViewer) {
+      return
+    }
     this.viewer.nativeElement.innerHTML = ''
     this.pdfViewer?.cleanup()
     this.hasRenderedPage = false
@@ -218,27 +269,27 @@ export class PngxPdfViewerComponent
     const options = {
       container: this.container.nativeElement,
       viewer: this.viewer.nativeElement,
-      eventBus: this.eventBus,
-      linkService: this.linkService,
-      findController: this.findController,
+      eventBus: this.eventBus!,
+      linkService: this.linkService!,
+      findController: this.findController!,
       textLayerMode,
-      annotationMode: AnnotationMode.ENABLE,
+      annotationMode: this.pdfjsLib.AnnotationMode.ENABLE,
       enableSelectionRendering: false,
       removePageBorders: true,
     }
 
     this.pdfViewer =
       this.renderMode === PdfRenderMode.Single
-        ? new PDFSinglePageViewer(options)
-        : new PDFViewer(options)
-    this.linkService.setViewer(this.pdfViewer)
+        ? new this.pdfjsViewer.PDFSinglePageViewer(options)
+        : new this.pdfjsViewer.PDFViewer(options)
+    this.linkService!.setViewer(this.pdfViewer)
 
-    this.eventBus.off('pagerendered', this.onPageRendered)
-    this.eventBus.off('pagesinit', this.onPagesInit)
-    this.eventBus.off('pagechanging', this.onPageChanging)
-    this.eventBus.on('pagerendered', this.onPageRendered)
-    this.eventBus.on('pagesinit', this.onPagesInit)
-    this.eventBus.on('pagechanging', this.onPageChanging)
+    this.eventBus!.off('pagerendered', this.onPageRendered)
+    this.eventBus!.off('pagesinit', this.onPagesInit)
+    this.eventBus!.off('pagechanging', this.onPageChanging)
+    this.eventBus!.on('pagerendered', this.onPageRendered)
+    this.eventBus!.on('pagesinit', this.onPagesInit)
+    this.eventBus!.on('pagechanging', this.onPageChanging)
 
     if (this.pdf) {
       this.pdfViewer.setDocument(this.pdf)
@@ -299,7 +350,7 @@ export class PngxPdfViewerComponent
       return
     }
     this.lastFindQuery = query
-    this.eventBus.dispatch('find', {
+    this.eventBus?.dispatch('find', {
       query,
       caseSensitive: false,
       highlightAll: query?.length > 0,

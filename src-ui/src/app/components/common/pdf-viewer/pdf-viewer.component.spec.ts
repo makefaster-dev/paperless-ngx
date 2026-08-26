@@ -22,6 +22,12 @@ describe('PngxPdfViewerComponent', () => {
     component.src = src
     fixture.detectChanges()
     await fixture.whenStable()
+    // The rendering engine is imported lazily, so drain the pending
+    // dynamic-import promise chain before asserting.
+    await new Promise((resolve) => setTimeout(resolve))
+    await new Promise((resolve) => setTimeout(resolve))
+    fixture.detectChanges()
+    await fixture.whenStable()
   }
 
   beforeEach(async () => {
@@ -239,7 +245,8 @@ describe('PngxPdfViewerComponent', () => {
   })
 
   it('skips work when viewer is missing or has no pages', () => {
-    const eventBus = (component as any).eventBus as { dispatch: jest.Mock }
+    const eventBus = { dispatch: jest.fn(), on: jest.fn(), off: jest.fn() }
+    ;(component as any).eventBus = eventBus
     const dispatchSpy = jest.spyOn(eventBus, 'dispatch')
     ;(component as any).dispatchFindIfReady()
     expect(dispatchSpy).not.toHaveBeenCalled()
@@ -254,7 +261,7 @@ describe('PngxPdfViewerComponent', () => {
     expect(viewer.currentScale).toBe(5)
   })
 
-  it('returns early on src change in ngOnChanges', () => {
+  it('returns early on src change in ngOnChanges', async () => {
     const loadSpy = jest.spyOn(component as any, 'loadDocument')
     const initSpy = jest.spyOn(component as any, 'initViewer')
     const scaleSpy = jest.spyOn(component as any, 'applyViewerState')
@@ -270,6 +277,11 @@ describe('PngxPdfViewerComponent', () => {
         false
       ),
     })
+    // The rendering engine loads asynchronously before the change applies.
+    // Drain microtasks only, so scheduled change detection does not run.
+    for (let i = 0; i < 10; i++) {
+      await Promise.resolve()
+    }
 
     expect(loadSpy).toHaveBeenCalled()
     expect(resizeSpy).not.toHaveBeenCalled()
@@ -277,7 +289,7 @@ describe('PngxPdfViewerComponent', () => {
     expect(scaleSpy).not.toHaveBeenCalled()
   })
 
-  it('resets viewer state on src change', () => {
+  it('resets viewer state on src change', async () => {
     const mockViewer = {
       setDocument: jest.fn(),
       currentPageNumber: 7,
@@ -291,12 +303,14 @@ describe('PngxPdfViewerComponent', () => {
     component.ngOnChanges({
       src: new SimpleChange(undefined, 'test.pdf', true),
     })
+    // The rendering engine loads asynchronously before the change applies.
+    await new Promise((resolve) => setTimeout(resolve))
 
     expect(mockViewer.setDocument).toHaveBeenCalledWith(null)
     expect(mockViewer.currentPageNumber).toBe(1)
   })
 
-  it('reloads when the source revision changes', () => {
+  it('reloads when the source revision changes', async () => {
     const resetSpy = jest.spyOn(component as any, 'resetViewerState')
     const loadSpy = jest
       .spyOn(component as any, 'loadDocument')
@@ -307,17 +321,21 @@ describe('PngxPdfViewerComponent', () => {
     component.ngOnChanges({
       sourceRevision: new SimpleChange(0, 1, false),
     })
+    // The rendering engine loads asynchronously before the change applies.
+    await new Promise((resolve) => setTimeout(resolve))
 
     expect(resetSpy).toHaveBeenCalled()
     expect(loadSpy).toHaveBeenCalled()
   })
 
-  it('applies viewer state after view init when already loaded', () => {
+  it('applies viewer state after view init when already loaded', async () => {
     const applySpy = jest.spyOn(component as any, 'applyViewerState')
     ;(component as any).hasLoaded = true
     ;(component as any).pdf = { numPages: 1 }
 
     fixture.detectChanges()
+    // The rendering engine loads asynchronously after view init.
+    await new Promise((resolve) => setTimeout(resolve))
 
     expect(applySpy).toHaveBeenCalled()
   })

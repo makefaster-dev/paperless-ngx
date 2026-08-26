@@ -332,6 +332,48 @@ class ResolvedRequestDocs(NamedTuple):
     root_doc: Document
 
 
+_frontend_asset_cache: dict[str, dict[str, str]] = {}
+
+
+def _get_frontend_assets(language: str) -> dict[str, str]:
+    """
+    Resolve the entry asset filenames for a frontend locale.
+
+    The frontend build emits content-hashed filenames so the files can be
+    served with long-lived immutable cache headers. The build's own index
+    document records the hashed names, so read them from there, falling back
+    to the unhashed names when it is unavailable.
+    """
+    if language in _frontend_asset_cache:
+        return _frontend_asset_cache[language]
+
+    assets = {
+        "styles": "styles.css",
+        "polyfills": "polyfills.js",
+        "main": "main.js",
+    }
+
+    from django.contrib.staticfiles.storage import staticfiles_storage
+
+    try:
+        with staticfiles_storage.open(f"frontend/{language}/index.html") as f:
+            index_html = f.read().decode("utf-8", errors="ignore")
+        for key, pattern in (
+            ("styles", r'href="(styles[^"]*\.css)"'),
+            ("polyfills", r'src="(polyfills[^"]*\.js)"'),
+            ("main", r'src="(main[^"]*\.js)"'),
+        ):
+            match = re.search(pattern, index_html)
+            if match:
+                assets[key] = match.group(1)
+    except (OSError, ValueError):
+        pass
+
+    _frontend_asset_cache[language] = assets
+    return assets
+
+
+@method_decorator(cache_control(private=True, max_age=60), name="dispatch")
 class IndexView(TemplateView):
     template_name = "index.html"
 
@@ -358,11 +400,11 @@ class IndexView(TemplateView):
         context["cookie_prefix"] = settings.COOKIE_PREFIX
         context["username"] = self.request.user.username
         context["full_name"] = self.request.user.get_full_name()
-        context["styles_css"] = f"frontend/{self.get_frontend_language()}/styles.css"
-        context["polyfills_js"] = (
-            f"frontend/{self.get_frontend_language()}/polyfills.js"
-        )
-        context["main_js"] = f"frontend/{self.get_frontend_language()}/main.js"
+        language = self.get_frontend_language()
+        assets = _get_frontend_assets(language)
+        context["styles_css"] = f"frontend/{language}/{assets['styles']}"
+        context["polyfills_js"] = f"frontend/{language}/{assets['polyfills']}"
+        context["main_js"] = f"frontend/{language}/{assets['main']}"
         context["webmanifest"] = (
             f"frontend/{self.get_frontend_language()}/manifest.webmanifest"
         )

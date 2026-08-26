@@ -5,6 +5,7 @@ import logging.config
 import math
 import multiprocessing
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Final
@@ -241,6 +242,17 @@ ASGI_APPLICATION = "paperless.asgi.application"
 
 STATIC_URL = os.getenv("PAPERLESS_STATIC_URL", BASE_URL + "static/")
 WHITENOISE_STATIC_PREFIX = "/static/"
+
+_immutable_file_re = re.compile(r"-[A-Z0-9]{8}\.[A-Za-z0-9.]+$")
+
+
+def _immutable_file_test(path, url) -> bool:
+    # Frontend build assets carry a content hash in their filename, so they
+    # can be cached forever and never need revalidation.
+    return bool(_immutable_file_re.search(url))
+
+
+WHITENOISE_IMMUTABLE_FILE_TEST = _immutable_file_test
 
 STORAGES = {
     "staticfiles": {
