@@ -2,7 +2,7 @@ import { inject, Injectable } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { first, Observable, Subject } from 'rxjs'
 import { ConfirmDialogComponent } from '../components/common/confirm-dialog/confirm-dialog.component'
-import { DocumentListComponent } from '../components/document-list/document-list.component'
+import type { DocumentListComponent } from '../components/document-list/document-list.component'
 import { SETTINGS_KEYS } from '../data/ui-settings'
 import { SettingsService } from '../services/settings.service'
 

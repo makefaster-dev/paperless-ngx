@@ -9,8 +9,6 @@ import { UsersAndGroupsComponent } from './components/admin/users-groups/users-g
 import { AppFrameComponent } from './components/app-frame/app-frame.component'
 import { DashboardComponent } from './components/dashboard/dashboard.component'
 import { DocumentAsnComponent } from './components/document-asn/document-asn.component'
-import { DocumentDetailComponent } from './components/document-detail/document-detail.component'
-import { DocumentListComponent } from './components/document-list/document-list.component'
 import { DocumentAttributesComponent } from './components/manage/document-attributes/document-attributes.component'
 import { MailComponent } from './components/manage/mail/mail.component'
 import { SavedViewsComponent } from './components/manage/saved-views/saved-views.component'
@@ -41,7 +39,10 @@ export const routes: Routes = [
       },
       {
         path: 'documents',
-        component: DocumentListComponent,
+        loadComponent: () =>
+          import('./components/document-list/document-list.component').then(
+            (m) => m.DocumentListComponent
+          ),
         canDeactivate: [DirtySavedViewGuard],
         canActivate: [PermissionsGuard],
         data: {
@@ -54,7 +55,10 @@ export const routes: Routes = [
       },
       {
         path: 'view/:id',
-        component: DocumentListComponent,
+        loadComponent: () =>
+          import('./components/document-list/document-list.component').then(
+            (m) => m.DocumentListComponent
+          ),
         canDeactivate: [DirtySavedViewGuard],
         canActivate: [PermissionsGuard],
         data: {
@@ -67,7 +71,10 @@ export const routes: Routes = [
       },
       {
         path: 'documents/:id',
-        component: DocumentDetailComponent,
+        loadComponent: () =>
+          import(
+            './components/document-detail/document-detail.component'
+          ).then((m) => m.DocumentDetailComponent),
         canActivate: [PermissionsGuard],
         data: {
           requiredPermission: {
@@ -79,7 +86,10 @@ export const routes: Routes = [
       },
       {
         path: 'documents/:id/:section',
-        component: DocumentDetailComponent,
+        loadComponent: () =>
+          import(
+            './components/document-detail/document-detail.component'
+          ).then((m) => m.DocumentDetailComponent),
         canActivate: [PermissionsGuard],
         data: {
           requiredPermission: {
