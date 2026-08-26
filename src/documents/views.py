@@ -332,6 +332,7 @@ class ResolvedRequestDocs(NamedTuple):
     root_doc: Document
 
 
+@method_decorator(cache_control(private=True, max_age=60), name="dispatch")
 class IndexView(TemplateView):
     template_name = "index.html"
 
